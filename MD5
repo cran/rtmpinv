@@ -1,0 +1,8 @@
+6fc3f64c08edc3b39bf97304c7eb2e17 *DESCRIPTION
+8dfbfa26a38c4c58d6f46d25e24829c1 *LICENSE
+db527be6e047632609fabf0261724d04 *NAMESPACE
+79e298dd6c752371029758b18d469384 *R/tmpinv.R
+8bb8c134ac618865a33a471ed90c946f *README.md
+f20fafdd7e4eaf629706c90ba4d9c79e *man/tmpinv.Rd
+844c1022de529fbe0aa8091e2015430f *tests/testthat.R
+7d046f1cf4b5c5abeb29ba369f2dda1a *tests/testthat/test-tmpinv.R
