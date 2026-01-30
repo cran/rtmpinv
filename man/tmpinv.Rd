@@ -125,6 +125,7 @@ bounds. These arguments are ignored in the reduced model.
   ## Example 1: AP/TM reconstruction on a symmetric 20x20 matrix
   ## (10 percent known entries)
 
+  RNGkind("L'Ecuyer-CMRG")
   set.seed(123456789)
 
   m <- 20L
@@ -191,6 +192,7 @@ bounds. These arguments are ignored in the reduced model.
   ## with zero diagonal and reduced (20,20) submodels
   ## (20 percent known entries)
 
+  RNGkind("L'Ecuyer-CMRG")
   set.seed(123456789)
 
   m <- 40L

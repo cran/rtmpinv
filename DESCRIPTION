@@ -1,7 +1,7 @@
 Package: rtmpinv
 Type: Package
 Title: Tabular Matrix Problems via Pseudoinverse Estimation
-Version: 0.1.0
+Version: 0.2.0
 Authors@R: 
     c(
         person("Ilya", "Bolotov", email = "ilya.bolotov@vse.cz",
@@ -22,16 +22,16 @@ License: MIT + file LICENSE
 Encoding: UTF-8
 Language: en-US
 Depends: R (>= 4.2)
-Imports: rclsp
+Imports: rclsp (>= 0.3.0)
 Suggests: testthat (>= 3.0.0)
 Config/testthat/edition: 3
 URL: https://github.com/econcz/rtmpinv
 BugReports: https://github.com/econcz/rtmpinv/issues
 RoxygenNote: 7.3.3
 NeedsCompilation: no
-Packaged: 2025-11-28 01:23:45 UTC; ilyabolotov
+Packaged: 2026-01-30 19:59:12 UTC; ilyabolotov
 Author: Ilya Bolotov [aut, cre] (ORCID:
     <https://orcid.org/0000-0003-1148-7144>)
 Maintainer: Ilya Bolotov <ilya.bolotov@vse.cz>
 Repository: CRAN
-Date/Publication: 2025-12-03 20:30:08 UTC
+Date/Publication: 2026-01-30 20:10:02 UTC
