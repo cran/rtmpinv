@@ -3,7 +3,7 @@
 \name{tmpinv}
 \alias{tmpinv}
 \title{Solve a tabular matrix estimation problem via Convex Least Squares
-Programming (CLSP).}
+Programming (CLSP)}
 \usage{
 tmpinv(
   S = NULL,
@@ -21,261 +21,587 @@ tmpinv(
   tolerance = sqrt(.Machine$double.eps),
   iteration_limit = 50L,
   r = 1L,
-  final = TRUE,
+  final = NULL,
   alpha = NULL,
   cond_tolerance = NULL,
+  slack_sign = NULL,
+  sweep_limit = 100L,
   ...
 )
 }
 \arguments{
-\item{S}{numeric matrix of size \eqn{(m + p) \times (m + p)}, optional.
-A diagonal sign-slack (surplus) matrix with entries in
-\eqn{\{0, \pm 1\}}.
+\item{S}{numeric matrix with \code{length(b_row) + length(b_col)} rows,
+optional.
+A diagonal sign slack (surplus) matrix with entries in
+\eqn{\{0, \pm 1\}} (a zero-padded subset of \eqn{\pm I}; zero columns
+may be omitted):
 \itemize{
 \item \code{0} enforces equality (== \code{b_row} or \code{b_col}),
 \item \code{1} enforces a lower-than-or-equal (\eqn{\le}) condition,
 \item \code{-1} enforces a greater-than-or-equal (\eqn{\ge}) condition.
-The first \code{m} diagonal entries correspond to row constraints,
-and the remaining \code{p} correspond to column constraints.
-}}
+}
+
+The first \code{length(b_row)} rows correspond to the row totals and the
+remaining \code{length(b_col)} rows to the column totals. The conditions
+are imposed through slacks \eqn{\ge 0} (\code{slack_sign}): a total with
+\eqn{S_{kk} = \pm 1} is free on its feasible side and remains a
+least-squares row on its infeasible side. Ignored in the reduced model.
+An \code{S} without columns (e.g. \code{matrix(numeric(), m + p, 0)})
+is \code{S = NULL}.}
 
 \item{M}{numeric matrix of size \eqn{k \times (m p)}, optional.
 A model matrix, typically with entries in \eqn{\{0,1\}}. Each row
-defines a linear restriction on the flattened solution matrix.
-The corresponding right-hand-side values must be supplied in
-\code{b_val}. This block encodes known cell values.}
+defines a linear restriction on the solution matrix stored row by row
+(row-major). The corresponding right-hand-side values must be supplied
+in \code{b_val}. This block encodes known cell values (least-squares
+rows, like the totals). In the reduced model, \code{M} must consist of
+rows of an identity matrix (known cells; a cell may repeat).}
 
-\item{b_row}{numeric vector of length \code{m}.
-Right-hand-side vector of row totals.}
+\item{b_row}{numeric vector.
+Right-hand-side vector of row totals (of row groups if \code{i} > 1).
+Both \code{b_row} and \code{b_col} are required, with at least 2 finite
+entries each.}
 
-\item{b_col}{numeric vector of length \code{p}.
-Right-hand-side vector of column totals.}
+\item{b_col}{numeric vector.
+Right-hand-side vector of column totals (of column groups if
+\code{j} > 1). \code{b_row} and \code{b_col} are vectors (also
+matrices of one row or column); arrays of more dimensions and factors
+signal a \code{tmpinvError}, as do dates and times (\code{Date},
+\code{POSIXct}, \code{POSIXlt}, \code{difftime}) in \code{b_row},
+\code{b_col}, \code{S}, \code{M} and \code{b_val}.}
 
 \item{b_val}{numeric vector of length \code{k}.
-Right-hand-side vector of known cell values.}
+Right-hand-side vector of known cell values (finite).}
 
 \item{i}{integer, default = \code{1}.
-Number of row groups.}
+Number of rows in a row group: each entry of \code{b_row} is the sum of
+\code{i} consecutive rows, and the table has
+\code{m = length(b_row) * i} rows. Not supported in the reduced model.}
 
 \item{j}{integer, default = \code{1}.
-Number of column groups.}
+Number of columns in a column group: the table has
+\code{p = length(b_col) * j} columns. Not supported in the reduced
+model.}
 
-\item{zero_diagonal}{logical scalar, default = \code{FALSE}.
-If \code{TRUE}, enforces a structural zero diagonal.}
+\item{zero_diagonal}{logical scalar or \code{"exact"},
+default = \code{FALSE}.
+If \code{TRUE}, adds the soft model rows \eqn{x_{kk} = 0} for the
+diagonal cells (least-squares rows, traded off against the totals in an
+inconsistent system; a known diagonal cell in \code{M} and its row
+\eqn{x_{kk} = 0} are both fitted). If \code{"exact"}, sets the bounds of
+the diagonal cells to \code{c(0, 0)}, which makes them exactly zero;
+their bounds in \code{bounds} must admit 0.}
 
 \item{reduced}{integer vector of length \code{2}, optional.
-Dimensions of the reduced problem. If supplied, estimation is
-performed block-wise on contiguous submatrices. For example,
-\code{reduced = c(6,6)} yields \eqn{5 \times 5} blocks with one
-slack row and one slack column (edge blocks may be smaller).}
+Dimensions of the reduced problem. If supplied, the problem is estimated
+by block-coordinate sweeps over contiguous submatrices of the table. For
+example, \code{reduced = c(6, 6)} implies \eqn{5 \times 5} data blocks
+(edge blocks may be smaller). Each dimension must be a whole number of
+at least 3 (otherwise, also for complex values, strings or dates, a
+\code{tmpinvError}).}
 
 \item{symmetric}{logical scalar, default = \code{FALSE}.
-If TRUE, enforces symmetry of the estimated matrix via
-\code{x <- 0.5 * (x + t(x))}. This applies to \code{tmpinv$x} only.
-For symmetry in the model, add explicit symmetry rows to
-\code{M} instead of using this flag.}
+If \code{TRUE}, enforces symmetry of the estimated matrix via
+\code{x <- 0.5 * (x + t(x))}, which requires \eqn{m = p}. This applies
+to the element \code{x} of the result only (after the sweeps in the
+reduced model). For symmetry in the model, add explicit symmetry rows to
+\code{M} in a full-model solve instead of using this flag.}
 
-\item{bounds}{NULL, \code{numeric(2)}, or list of \code{numeric(2)}.
-Bounds on cell values. If a single pair \code{c(low, high)} is
-given, it is applied to all \eqn{m p} cells.
-Example: \code{c(0, NA)}.}
+\item{bounds}{\code{NULL}, a pair \code{c(low, high)}, a list of pairs or
+an \eqn{(m p) \times 2} matrix, default = \code{NULL}.
+Bounds on cell values. If a single pair \code{c(low, high)} is given, it
+is applied to all \eqn{m p} cells (example: \code{c(0, NA)}); a list of
+one pair or of \eqn{m p} pairs (row-major) and a matrix with one row per
+cell are also accepted. \code{NA}, \code{NaN}, \code{NULL} (inside a
+list pair) and \eqn{\pm}\code{Inf} denote an unbounded side,
+low = high fixes a cell, and low \eqn{\le} high is required (complex
+values signal a \code{tmpinvError}). The bounds are enforced exactly
+by CLSP (block-wise in the reduced model).}
 
-\item{replace_value}{numeric scalar or \code{NA}, default = \code{NA}.
-Final replacement value for any cell that violates the bounds by
-more than the given tolerance.}
+\item{replace_value}{numeric scalar or \code{NULL},
+default = \code{NA_real_}.
+Replacement value for the cells of a full or block model whose bounded
+first step did not converge and for the cells that violate their bounds
+by more than \code{tolerance} after the symmetrization. If \code{NULL},
+no cell is replaced.}
 
-\item{tolerance}{numeric scalar, default = \code{sqrt(.Machine$double.eps)}.
-Convergence tolerance for bounds.}
+\item{tolerance}{numeric scalar,
+default = \code{sqrt(.Machine$double.eps)}.
+Tolerance of CLSP, of the bound check of \code{replace_value} and of the
+stopping rule and the check of the sweeps of the reduced model.
+\code{NULL} is the default.}
 
 \item{iteration_limit}{integer, default = \code{50}.
-Maximum number of iterations allowed in the refinement loop.}
+Maximum number of iterations of the refinement loop and of the passes of
+the bounded first step in CLSP.}
 
-\item{r}{integer scalar, default = \code{1}
-Number of refinement iterations for the first step of the CLSP estimator.}
+\item{r}{integer scalar, default = \code{1}.
+Number of refinement iterations for the first step of the CLSP estimator
+(used only with model rows \code{M}). In the reduced model with more
+than one block, only \code{r = 1} is supported (an error otherwise).}
 
-\item{final}{logical scalar, default = \code{TRUE}
-If \code{FALSE}, only the first step of the CLSP estimator is performed.}
+\item{final}{logical scalar or \code{NULL}, default = \code{NULL}.
+If \code{FALSE}, only the first step of the CLSP estimator is performed;
+\code{NULL} means \code{TRUE}.}
 
-\item{alpha}{numeric scalar, numeric vector, or \code{NULL},
-Regularization parameter for the second step of the CLSP estimator.}
+\item{alpha}{numeric scalar or \code{NULL}, default = \code{NULL}.
+Regularization parameter of the second step of the CLSP estimator, a
+single value in \eqn{[0, 1]} (0 = Lasso, 1 = Ridge, in between = Elastic
+Net); \code{NULL} means \eqn{\alpha = 1}. A vector of candidates and
+invalid values signal a \code{clspError} (see
+\code{\link[rclsp]{cv_alpha}} for the selection of \eqn{\alpha}).}
 
-\item{cond_tolerance}{numeric scalar or \code{NULL}, default = \code{NULL}
+\item{cond_tolerance}{numeric scalar or \code{NULL}, default = \code{NULL}.
 Singular-value cutoff for the custom condition number function.
 If \code{NULL}, the implementation uses an internal relative cutoff of
 1e-14.}
 
-\item{...}{Additional arguments passed to the \pkg{rclsp} solver.}
+\item{slack_sign}{logical scalar or \code{NULL}, default = \code{NULL}.
+If \code{TRUE}, the slack variables of \code{S} must be \eqn{\ge 0}. If
+\code{NULL}, \code{TRUE} if \code{S} is supplied and \code{FALSE}
+otherwise. Ignored in the reduced model.}
+
+\item{sweep_limit}{integer, default = \code{100}.
+Maximum number of block sweeps in the reduced model (ignored in the full
+model). The sweeps stop when the change of every cell is at most
+\code{tolerance} times its own scale plus a rounding floor (times
+\eqn{q/(1 - q)} while they contract slowly by a factor \eqn{q}; see
+Details). If this is not reached within \code{sweep_limit} sweeps, a
+warning is issued and the last table is returned (\code{converged}
+\code{FALSE}). In the reduced model, it must be a positive whole number
+(otherwise a \code{tmpinvError}); values above
+\code{.Machine$integer.max} are used as \code{.Machine$integer.max}.}
+
+\item{...}{Additional arguments passed to \code{\link[rclsp]{clsp}} (of
+every block fit in the reduced model), e.g. \code{Z}, \code{rcond},
+\code{scale} and \pkg{CVXR} solver arguments such as
+\code{solver = "CLARABEL"}. \code{m} and \code{p} are accepted and
+ignored (the dimensions are derived from \code{b_row}, \code{b_col},
+\code{i} and \code{j}).}
 }
 \value{
-An object of class \code{"tmpinv"} containing the fitted CLSP
-model (\code{tmpinv$model}) and solution matrix (\code{tmpinv$x}).
+An object of class \code{"tmpinv"}, a list with the elements
+\describe{
+\item{\code{full}}{\code{TRUE} for the full model, \code{FALSE} for the
+reduced model.}
+\item{\code{model}}{A fitted object of class \code{"clsp"} (full model)
+or a list of them, one per block, row-block by row-block (the fits of
+the last sweep; reduced model).}
+\item{\code{x}}{The estimated \eqn{m \times p} matrix (symmetrized if
+\code{symmetric = TRUE}, with \code{replace_value} in the replaced
+cells).}
+\item{\code{replaced}}{Logical \eqn{m \times p} matrix of the cells set
+to \code{replace_value} (all \code{FALSE} if none).}
+\item{\code{sweeps}}{Number of block sweeps in the reduced model
+(\code{NULL} in the full model).}
+\item{\code{converged}}{Reduced model: \code{TRUE} if the sweeps
+settled (their stopping rule was met within \code{sweep_limit}
+sweeps), every block fit of the last sweep converged and no cell was
+replaced (\code{replaced}); \code{NULL} in the full model. The totals
+and known values are not part of it (see \code{check}): an
+inconsistent table also converges.}
+\item{\code{check}}{Reduced model: a list with \code{change}, the
+stopping criterion of the last sweep (the largest change of a cell
+in units of its tolerance, times \eqn{q/(1 - q)} of a slow
+contraction; \eqn{\le 1}: settled), and \code{residual}, the largest
+residual of a total or known value of \code{x} in units of its
+tolerance (\eqn{\le 1}: met; \code{NaN} if a cell was replaced);
+\code{NULL} in the full model.}
+\item{\code{call}}{The matched call.}
+}
+A condition of class \code{"tmpinvError"} (see \code{\link{tmpinvError}})
+is signaled for malformed inputs.
 }
 \description{
-Solve a tabular matrix estimation problem via Convex Least Squares
-Programming (CLSP).
+The Tabular Matrix Problems via Pseudoinverse Estimation (TMPinv)
+estimator reconstructs the cells of a table
+\eqn{X \in \mathbb{R}^{m \times p}} from its row and column totals and,
+optionally, known cells. It writes the table as an allocation problem
+(AP (TM)) of \code{\link[rclsp]{clsp}}. Bounds on the cells (e.g.
+non-negativity, upper limits, fixed cells or an exact zero diagonal) are
+enforced exactly by CLSP; the totals and the known values are fitted in
+least squares.
 }
-\note{
-\enumerate{
-\item In the reduced model, \code{S} is ignored. Slack behaviour is
-inferred from block-wise marginal totals.
-Likewise, \code{M} must be a unique row subset of an identity
-matrix (diagonal-only). Non-diagonal model matrices cannot be
-mapped into reduced blocks.
-\item Internal keyword arguments \code{b_lim} and \code{C_lim} are
-passed to \code{.tmpinv.instance()} and contain cell-value
-bounds. These arguments are ignored in the reduced model.
+\details{
+The totals, the known values in \code{M} and the rows of
+\code{zero_diagonal = TRUE} are least-squares rows. If they are
+consistent and compatible with the bounds, they are reproduced up to
+rounding, unless a cutoff \code{rcond} discards a direction needed to
+reproduce them; otherwise, they are traded off against each other. Only
+\code{bounds} (and the signs of the slacks of \code{S}) are enforced
+exactly: in Step 1 of CLSP by bounded-variable least squares, in Step 2
+as constraints of the convex program. See \code{\link[rclsp]{clsp}} for
+the two steps.
+
+\strong{Reduced model.} With \code{reduced = c(r, c)}, the table is split
+into contiguous blocks of at most \eqn{(r - 1) \times (c - 1)} cells, and
+the full problem is solved by block-coordinate (Gauss–Seidel) sweeps.
+Each block is fitted by CLSP with the other blocks fixed at their
+current values: its totals are the row and column totals minus the
+current sums of the other blocks, together with the known values of the
+block and its bounds, without slacks. The details are:
+\itemize{
+\item \emph{Start and stop.} The sweeps start from the minimum-norm
+table of the totals, with the known values inserted (the mean of
+repeated cells) and clipped to the bounds. They stop when the change
+of every cell between two sweeps is at most \code{tolerance} times
+its own scale, the larger of \eqn{|x_{ij}|} and the terms
+\eqn{|b_k| + \sum |x|} of its smallest row, column or known value,
+plus a rounding floor \eqn{30 \epsilon \max(\|b\|_2, \max |x|)}
+(\eqn{b}: the totals and the known values), and, while the sweeps
+contract steadily by a factor \eqn{q \ge 0.5}, when the change
+times \eqn{q/(1 - q)} is; otherwise, after \code{sweep_limit}
+sweeps, a warning that reports both is issued. A tolerance of the
+largest cell, \code{tolerance} \eqn{\cdot \max |x|} (until version
+3.0.1), stopped small cells next to large ones far from the fit.
+The tolerances scale with the cells, the totals and the known
+values, so that the units of the table hardly change the number of
+sweeps.
+\item \emph{Extrapolation.} While three sweeps contract steadily by a
+factor \eqn{q} (\eqn{0.5 \le q < 1}), the table is extrapolated
+along the last sweep by \eqn{q/(1 - q)} (clipped to the bounds); the
+extrapolation is undone if the next sweep changes the table more
+than the last one did, and the sweep from it does not stop the
+sweeps.
+\item \emph{Check.} When the sweeps stop, every total and known value
+of the full table is compared with its tolerance,
+\code{sqrt(tolerance)} times its terms (as the row check of CLSP)
+plus 4 times the tolerances of the stopping rule of its cells. If
+one is unmet while the row and column totals agree (their sums
+differ by at most the smallest tolerance of a total), a warning is
+issued: known values or bounds that conflict with the totals, or
+sweeps that stopped far from the fit. Totals that disagree cannot be
+met by any table; their least-squares fit, as in the full model, is
+not warned about. The elements \code{converged} and \code{check} of
+the result describe the returned table, after the symmetrization
+(which can miss a known value whose mirror cell differs, as in the
+full model; the warning concerns the table of the sweeps) and after
+\code{replace_value}.
+\item \emph{Limit.} If every block keeps the nonzero singular
+directions needed for its least-squares update (the default cutoff
+removes only numerically negligible singular values), the sweeps
+converge toward a least-squares fit of the full problem, not
+necessarily the minimum-norm one of the full model.
+\item \emph{Cutoff per block.} \code{rcond} is applied to each block
+separately, so that a cutoff makes the result depend on the
+partition.
+\item \emph{Restrictions.} \code{S} and \code{slack_sign} are ignored
+(with a warning if \code{S} is supplied), \code{M} must consist of
+rows of the identity matrix, and grouped totals (\code{i}, \code{j}
+> 1) are not supported. Repeated cells (e.g. a known diagonal cell
+with \code{zero_diagonal = TRUE}) are kept as separate rows of their
+block; their mean is used only for the start.
+\item \emph{One block.} A reduced model with one block equals the full
+model (without \code{S}) for every \code{r}.
+}
+
+\strong{replace_value.} Since the bounds are enforced by CLSP,
+\code{replace_value} applies only to two kinds of cells: 1) the cells of
+a (full or block) model whose bounded Step 1 did not converge
+(\code{status$step1} starting with \code{"not converged"}; in the reduced
+model, a block fit of the last sweep); 2) the cells that violate their
+bounds by more than \code{tolerance} after the symmetrization
+(\code{symmetric = TRUE} with asymmetric bounds). With
+\code{symmetric = TRUE}, the replaced cells are mirrored. The replaced
+cells are marked in \code{replaced}.
+
+Version 3.1.0 of \pkg{rtmpinv} implements the methodology of version
+5.1.0 of the Python package \pkg{pytmpinv} (and of \pkg{pyclsp} 5.1.0
+through \pkg{rclsp} 3.1.0).
+}
+\section{Limitations}{
+
+\itemize{
+\item \strong{Soft totals and known values.} The totals, the known values and
+the rows of \code{zero_diagonal = TRUE} are least-squares rows: in an
+inconsistent system, they are traded off against each other, although an
+individual row may still be met exactly. Exact restrictions are available
+only as \code{bounds} (non-negativity, upper limits, fixed cells,
+\code{zero_diagonal = "exact"}); \code{S} with signed slacks makes a total an
+inequality only on its feasible side.
+\item \strong{Reduced model.} With \code{r} = 1, and if every block keeps the
+nonzero singular directions needed for its least-squares update (the
+default cutoff removes only numerically negligible singular values), the
+sweeps converge toward a least-squares fit of the full problem. This fit is
+not necessarily the minimum-norm (Step 2) solution of the full model, so
+that the estimate differs from the full-model estimate when the
+least-squares solution is not unique. The convergence is linear and can be
+slow (several dozen sweeps of one CLSP fit per block): the stopping rule
+allows for a slow contraction, the extrapolation shortens it, a sweep
+limit reached issues a warning, and a total or known value left unmet
+although the totals agree issues another (\code{check}). \code{M} must select
+cells, \code{r} > 1 (with more than one block), \code{S} and grouped totals are not
+supported, and \code{result$model} holds the block fits of the last sweep only.
+\item \strong{Blockwise rank cutoffs.} A cutoff \code{rcond} is applied to the
+singular values of each block, not of the full design, so that the sweeps
+then fit another objective than the full model with the same cutoff, and
+the result depends on the partition.
+\item \strong{Units.} The tolerances of the sweeps scale with the cells, the
+totals and the known values, so that the units of the table hardly change
+the number of sweeps. For 0 < alpha < 1, the Elastic Net estimate of Step
+2 depends on the units (in the full model as well).
+\item \strong{Symmetrization after the fit.} \code{symmetric = TRUE} averages
+the estimate with its transpose after the fit: asymmetric bounds can then
+be violated (the cells are set to \code{replace_value}), and known cells are
+preserved only if their mirror cells are known with the same values.
+\item \strong{Step 2 needs active bounds.} Without bounds (and signed slacks),
+Step 2 returns the Step 1 estimate for every alpha.
+\item \strong{Heuristic diagnostics.} The t-tests, the sensitivity bands and the
+correlogram of rclsp are heuristic diagnostics without statistical coverage
+(see the rclsp documentation).
+\item \strong{Dense matrices.} All matrices are dense, and the number of
+unknowns is \eqn{m p}: the canonical matrix of a full model has
+\eqn{(m + p + k) \times (m p)} entries, and rclsp computes its SVD and
+stores an \eqn{(m p) \times (m p)} projector \code{Z}. A 40 x 40 table takes
+about 2 s in the full model; much larger tables require the reduced
+model or another method. In an external stress test (peak process
+memory, one run each), the full model exceeded 1 GB from a 64 x 64 table
+on, while the reduced model completed 128 x 128 in about 200 MB.
 }
 }
+
 \examples{
-\donttest{
-  ## Example 1: AP/TM reconstruction on a symmetric 20x20 matrix
-  ## (10 percent known entries)
+# AP (TM), based on a symmetric input-output-type table with known cell
+# pairs and x >= 0
 
-  RNGkind("L'Ecuyer-CMRG")
-  set.seed(123456789)
+set.seed(1)
 
-  m <- 20L
-  p <- 20L
+# sample (dataset)
+m      <- 8; p <- 8                            # matrix dimensions (m x p)
+X_true <- abs(matrix(rnorm(m * p), m, p))      # non-negative X_true
+X_true[matrix(runif(m * p), m, p) < 0.4] <- 0  # empty cells
+X_true <- (X_true + t(X_true)) / 2             # symmetric X_true
+# 15\% of the cells (row-major), with their mirror cells
+idx    <- sample.int(m * p, floor(0.15 * m * p))
+idx    <- sort(unique(c(idx, ((idx - 1) \%\% p) * p +
+                             (idx - 1) \%/\% p + 1)))
 
-  # sample (dataset)
-  X_true <- abs(matrix(rnorm(m * p), nrow = m, ncol = p))
-  X_true <- 0.5 * (X_true + t(X_true))              # symmetric
+# model
+M      <- diag(m * p)[idx, ]                   # rows of the identity matrix
+b_row  <- rowSums(X_true)                      # row sums (length m)
+b_col  <- colSums(X_true)                      # column sums (length p)
+b_val  <- as.vector(t(X_true))[idx]            # known values (row-major)
+result <- tmpinv(
+              M = M, b_row = b_row, b_col = b_col, b_val = b_val,
+              bounds = c(0, NA),               # x >= 0, enforced exactly
+              symmetric = TRUE,
+              alpha = 1                        # unique, minimum-norm
+          )
 
-  idx <- sample.int(
-      m * p,
-      size = max(1L, floor(0.1 * (m * p))),         # 10 percent known
-      replace = FALSE
-  )
+# the same model without bounds
+x_free <- tmpinv(M = M, b_row = b_row, b_col = b_col,
+                 b_val = b_val, symmetric = TRUE)$x
 
-  M     <- diag(m * p)[idx, , drop = FALSE]
-  b_row <- rowSums(X_true)
-  b_col <- colSums(X_true)
-  b_val <- matrix(as.numeric(X_true)[idx], ncol = 1L)
+# results
+cat("true X:\n");  print(round(X_true, 4))
+cat("X_hat:\n");   print(round(result$x, 4))
+cat("min(X_hat)             :", min(result$x), "\n")
+cat("min(X_hat), unbounded  :", round(min(x_free), 4), "\n")
+cat("max |row sums - b_row| :",
+    sprintf("\%.2e", max(abs(rowSums(result$x) - b_row))), "\n")
+cat("max |col sums - b_col| :",
+    sprintf("\%.2e", max(abs(colSums(result$x) - b_col))), "\n")
+cat("max |known - b_val|    :", sprintf("\%.2e",
+    max(abs(as.vector(t(result$x))[idx] - b_val))), "\n")
+cat("status:", result$model$status$step1, "/", result$model$status$final,
+    "/", result$model$status$solver, "\n")
+cat(sprintf("rho = \%.2e, residual = \%.2e, replaced = \%d\n",
+            result$model$rho, result$model$residual, sum(result$replaced)))
 
-  # model (unique MNBLUE estimator)
-  result <- tmpinv(
-      M = M,
-      b_row = b_row,
-      b_col = b_col,
-      b_val = b_val,
-      bounds = c(0, NA),                            # non-negativity
-      symmetric = TRUE,
-      r = 1L,
-      alpha = 1.0
-  )
+ss_res <- sum((X_true - result$x)^2)
+ss_tot <- sum((X_true - mean(X_true))^2)
+cat(sprintf("R2_user_defined: \%.4f\n", 1 - ss_res / ss_tot))
 
-  # coefficients
-  print("true X:")
-  print(round(X_true, 4))
+# AP (TM) 3 x 3 with known row and column sums: lower, upper and
+# cell-specific bounds
 
-  print("X_hat:")
+b_row     <- c(1, 10, 10)                      # row sums
+b_col     <- c(1, 10, 10)                      # column sums
+lohi      <- rep(list(c(0, NA)), 9)            # x >= 0 for all cells,
+lohi[[5]] <- c(0, 4.5)                         # x_22 <= 4.5,
+lohi[[9]] <- c(5, 5)                           # x_33 = 5 (a fixed cell)
+cases     <- list("unbounded       " = NULL,
+                  "bounds = c(0, NA)" = c(0, NA),
+                  "cell-specific   " = lohi,
+                  # infeasible with the totals
+                  "bounds = c(0, 4.6)" = c(0, 4.6))
+for (label in names(cases)) {
+  result <- tmpinv(b_row = b_row, b_col = b_col, bounds = cases[[label]])
+  model  <- result$model
+  cat(sprintf("\%s: step1 = \%s, rho = \%.4f, residual = \%.4f\n", label,
+              model$status$step1, model$rho, model$residual))
   print(round(result$x, 4))
-
-  # numerical stability
-  print("\nNumerical stability:")
-  print(paste("  kappaC :", result$model$kappaC))
-  print(paste("  kappaB :", result$model$kappaB))
-  print(paste("  kappaA :", result$model$kappaA))
-
-  # diagnostics
-  print("\nGoodness-of-fit:")
-  print(paste("  NRMSE :", result$model$nrmse))
-  print(paste("  Diagnostic band (min):", min(result$model$x_lower)))
-  print(paste("  Diagnostic band (max):", max(result$model$x_upper)))
-
-  # bootstrap NRMSE t-test
-  tt <- rclsp::ttest(
-      result$model,
-      sample_size = 30L,
-      seed = 123456789L,
-      distribution = rnorm,
-      partial = TRUE
-  )
-  print("\nBootstrap t-test:")
-  print(tt)
-
-  ## Example 2: AP/TM reconstruction on a 40x40 matrix
-  ## with zero diagonal and reduced (20,20) submodels
-  ## (20 percent known entries)
-
-  RNGkind("L'Ecuyer-CMRG")
-  set.seed(123456789)
-
-  m <- 40L
-  p <- 40L
-
-  # sample (dataset)
-  X_true <- abs(matrix(rnorm(m * p), nrow = m, ncol = p))
-  diag(X_true) <- 0                                 # zero diagonal
-
-  idx <- sample.int(
-      m * p,
-      size = max(1L, floor(0.2 * (m * p))),         # 20 percent known
-      replace = FALSE
-  )
-
-  M     <- diag(m * p)[idx, , drop = FALSE]
-  b_row <- rowSums(X_true)
-  b_col <- colSums(X_true)
-  b_val <- matrix(as.numeric(X_true)[idx], ncol = 1L)
-
-  # model (reduced models of size 20x20)
-  result <- tmpinv(
-      M = M,
-      b_row = b_row,
-      b_col = b_col,
-      b_val = b_val,
-      zero_diagonal = TRUE,
-      reduced = c(20L, 20L),
-      bounds = c(0, NA),
-      r = 1L,
-      alpha = 1.0
-  )
-
-  print("true X:")
-  print(round(X_true, 4))
-
-  print("X_hat:")
-  print(round(result$x, 4))
-
-  # numerical stability across submodels
-  kC <- sapply(result$model, function(CLSP) CLSP$kappaC)
-  kB <- sapply(result$model, function(CLSP) CLSP$kappaB)
-  kA <- sapply(result$model, function(CLSP) CLSP$kappaA)
-
-  print("\nNumerical stability (min-max across models):")
-  print(paste("  kappaC :", range(kC)))
-  print(paste("  kappaB :", range(kB)))
-  print(paste("  kappaA :", range(kA)))
-
-  # diagnostics (min-max)
-  nrmse <- sapply(result$model, function(CLSP) CLSP$nrmse)
-  x_low <- unlist(lapply(result$model, function(CLSP) CLSP$x_lower))
-  x_up  <- unlist(lapply(result$model, function(CLSP) CLSP$x_upper))
-
-  print("\nGoodness-of-fit (min-max across models):")
-  print(paste("  NRMSE :", range(nrmse)))
-  print(paste("  Diagnostic band (min):", range(x_low)))
-  print(paste("  Diagnostic band (max):", range(x_up)))
-
-  # bootstrap t-tests across all block models
-  print("\nBootstrap t-tests:")
-  tests <- lapply(
-      result$model,
-      function(CLSP) rclsp::ttest(
-          CLSP,
-          sample_size = 30L,
-          seed = 123456789L,
-          distribution = rnorm,
-          partial = TRUE
-      )
-  )
-  print(tests)
+  cat("  row sums:", round(rowSums(result$x), 4),
+      " column sums:", round(colSums(result$x), 4), "\n")
 }
 
+# AP (TM) 3 x 3 with x >= 0: a zero diagonal as soft model rows vs. exact
+# zeros via bounds
+
+b_row <- c(10, 1, 1)                           # row sums
+b_col <- c(10, 1, 1)                           # column sums
+for (zero_diagonal in list(TRUE, "exact")) {
+  result <- tmpinv(b_row = b_row, b_col = b_col, bounds = c(0, NA),
+                   zero_diagonal = zero_diagonal)
+  cat(sprintf("zero_diagonal = \%s: rho = \%.4f\n", deparse(zero_diagonal),
+              result$model$rho))
+  print(round(result$x, 4))
+  cat("  row sums:", round(rowSums(result$x), 4),
+      " column sums:", round(colSums(result$x), 4), "\n")
+}
+
+# AP (TM) 5 x 5 trade matrix with a zero diagonal and feasible totals
+
+set.seed(42)
+X_true <- matrix(runif(25, 0, 2), 5, 5) * (1 - diag(5))  # zero diagonal
+result <- tmpinv(b_row = rowSums(X_true), b_col = colSums(X_true),
+                 bounds = c(0, NA), zero_diagonal = "exact")
+cat("5 x 5, zero_diagonal = \"exact\": diagonal =", diag(result$x),
+    sprintf(" residual = \%.1e\n", result$model$residual))
+
+# AP (TM) 3 x 3 with inconsistent totals (row sums: 21, column sums: 22)
+
+b_row <- c(1, 10, 10)                          # row sums
+b_col <- c(1, 10, 11)                          # column sums
+for (case in list(list(NULL, 1), list(c(0, NA), 0), list(c(0, NA), 0.5),
+                  list(c(0, NA), 1))) {
+  result <- tmpinv(b_row = b_row, b_col = b_col, bounds = case[[1]],
+                   alpha = case[[2]])
+  model  <- result$model
+  cat(sprintf(
+    "bounds = \%s, alpha = \%s: step1 = \%s, final = \%s, solver = \%s\n",
+    deparse(case[[1]]), case[[2]], model$status$step1,
+    model$status$final, model$status$solver))
+  cat(sprintf("  rho = \%.4f, residual = \%.4f, nrmse = \%.4f\n", model$rho,
+              model$residual, model$nrmse))
+  print(round(result$x, 4))
+  cat("  row sums:", round(rowSums(result$x), 4),
+      " column sums:", round(colSums(result$x), 4), "\n")
+}
+
+\donttest{
+  # AP (TM), based on a 40 x 40 trade matrix with a zero diagonal and 20\%
+  # of known values, estimated as reduced models of (20, 20), i.e. 3 x 3
+  # blocks of at most 19 x 19 cells
+
+  set.seed(123456789)
+
+  # sample (dataset)
+  m      <- 40; p <- 40                          # matrix dimensions (m x p)
+  X_true <- abs(matrix(rnorm(m * p), m, p))      # non-negative X_true
+  X_true <- X_true * (1 - diag(m))               # zero diagonal
+  # 20\% of the cells (row-major)
+  idx    <- sample.int(m * p, floor(0.2 * m * p))
+
+  # model
+  M      <- diag(m * p)[idx, ]                   # rows of the identity
+  b_row  <- rowSums(X_true)                      # row sums (length m)
+  b_col  <- colSums(X_true)                      # column sums (length p)
+  b_val  <- as.vector(t(X_true))[idx]            # known values (row-major)
+  result <- tmpinv(
+                M = M, b_row = b_row, b_col = b_col, b_val = b_val,
+                bounds = c(0, NA),               # x >= 0
+                zero_diagonal = "exact",         # x_kk = 0 via bounds
+                reduced = c(20, 20)              # reduced models of (20, 20)
+            )
+
+  # results
+  shapes <- unique(t(vapply(result$model, function(v) dim(v$x),
+                            integer(2))))
+  cat("blocks:", length(result$model), " shapes:",
+      paste0("(", shapes[, 1], ", ", shapes[, 2], ")"), "\n")
+  cat("sweeps:", result$sweeps, "\n")
+  cat("step1 :", unique(vapply(result$model, function(v) v$status$step1,
+                               "")),
+      " final:", unique(vapply(result$model, function(v) v$status$final,
+                               "")), "\n")
+  cat("min(X_hat) =", min(result$x), " max |diag(X_hat)| =",
+      max(abs(diag(result$x))), "\n")
+  cat("max |known - b_val|:",
+      sprintf("\%.1e", max(abs(as.vector(t(result$x))[idx] - b_val))), "\n")
+  cat("max relative error of the totals:",
+      sprintf("\%.1e", max(abs(rowSums(result$x) / b_row - 1),
+                          abs(colSums(result$x) / b_col - 1))), "\n")
+
+  ss_tot <- sum((X_true - mean(X_true))^2)
+  cat(sprintf("R2_user_defined: \%.4f\n",
+              1 - sum((X_true - result$x)^2) / ss_tot))
+
+  # the full model, for comparison
+  full   <- tmpinv(M = M, b_row = b_row, b_col = b_col, b_val = b_val,
+                   bounds = c(0, NA), zero_diagonal = "exact")
+  cat(sprintf(paste0(
+    "full model: R2_user_defined = \%.4f, max |X_hat - X_full| = \%.4f, ",
+    "||X_hat|| / ||X_full|| = \%.4f\n"),
+    1 - sum((X_true - full$x)^2) / ss_tot, max(abs(result$x - full$x)),
+    sqrt(sum(result$x^2)) / sqrt(sum(full$x^2))))
+}
+
+# AP (TM) 5 x 5 with x >= 0 and 6 noisy known values (an inconsistent
+# system), followed by the results
+
+set.seed(4)
+
+# sample (dataset)
+m      <- 5; p <- 5                            # matrix dimensions (m x p)
+X_true <- matrix(runif(m * p, 0, 3), m, p)
+X_true[matrix(runif(m * p), m, p) < 0.3] <- 0  # empty cells
+idx    <- sample.int(m * p, 6)                 # known cells (row-major)
+
+# model
+result <- tmpinv(
+              M = diag(m * p)[idx, ],
+              b_val = as.vector(t(X_true))[idx] + 0.3 * rnorm(6),
+              b_row = rowSums(X_true), b_col = colSums(X_true),
+              bounds = c(0, NA)
+          )
+model  <- result$model                         # the "clsp" object
+
+# results
+cat("X_hat:\n"); print(round(result$x, 4))
+cat(sprintf("rho = \%.4f, residual = \%.4f, rank = \%d of \%d\n", model$rho,
+            model$residual, model$rank, ncol(model$A)))
+for (key in c("step1", "rho", "final", "solver", "retry", "kkt_error",
+              "bound_error", "eq_error")) {
+  val <- model$status[[key]]
+  cat(sprintf("  \%-12s \%s\n", key, if (is.null(val)) "NULL" else
+              if (is.numeric(val)) sprintf("\%.1e", val) else val))
+}
+print(summary(result))
+cat("  Bootstrap t-test (NRMSE_partial):\n")
+tt <- rclsp::ttest(model, sample_size = 30, seed = 4, partial = TRUE)
+for (key in names(tt))
+  cat(sprintf("    \%s: \%.6f\n", key, as.numeric(tt[[key]])))
+
+# AP (TM) 3 x 3 symmetric table with an asymmetric cell-specific bound:
+# replace_value
+
+X_true    <- matrix(c(0, 2, 1,
+                      2, 0, 3,
+                      1, 3, 0), 3, byrow = TRUE)
+lohi      <- rep(list(c(0, NA)), 9)            # x >= 0
+lohi[[2]] <- c(0, 0.1)                         # x_12 <= 0.1, but not x_21
+for (replace_value in list(NA_real_, NULL)) {
+  result <- tmpinv(b_row = rowSums(X_true), b_col = colSums(X_true),
+                   bounds = lohi, symmetric = TRUE,
+                   replace_value = replace_value)
+  rc     <- which(result$replaced, arr.ind = TRUE)  # replaced cells
+  rc     <- rc[order(rc[, 1], rc[, 2]), , drop = FALSE]
+  cat("replace_value =", deparse(replace_value), ": replaced cells =",
+      if (nrow(rc)) sprintf("(\%d, \%d)", rc[, 1], rc[, 2]) else "none", "\n")
+  print(round(result$x, 4))
+}
+cat("CLSP estimate before the symmetrization (x_12 <= 0.1 holds):\n")
+print(round(result$model$x, 4))
+
+}
+\references{
+Bolotov, I. (2025). CLSP: Linear Algebra Foundations of a Modular
+Two-Step Convex Optimization-Based Estimator for Ill-Posed Problems.
+\emph{Mathematics}, \emph{13}(21), 3476. \doi{10.3390/math13213476}
 }
 \seealso{
-\link[rclsp]{clsp}
+\link[rclsp]{clsp}, \code{\link{tmpinvError}}
 
 \link[CVXR]{CVXR-package}
 }
